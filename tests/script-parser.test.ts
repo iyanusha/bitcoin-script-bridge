@@ -1,161 +1,193 @@
-import { describe, expect, it } from "vitest";
+import { Cl } from "@stacks/transactions";
+import { beforeEach, describe, expect, it } from "vitest";
 
 const accounts = simnet.getAccounts();
-const address1 = accounts.get("wallet_1")!;
+const deployer = accounts.get("deployer")!;
+const alice = accounts.get("wallet_1")!;
 
-describe("Script Parser Tests", () => {
+const scriptParserContract = Cl.contractPrincipal(deployer, "script-parser");
+
+describe("Bitcoin Script Parser", () => {
+  beforeEach(() => {
+    // Setup for each test - no special initialization needed for parser
+  });
+
   it("ensures simnet is well initialised", () => {
     expect(simnet.blockHeight).toBeDefined();
   });
 
   it("validates individual opcodes correctly", () => {
-    // Test valid opcode
-    const { result: validResult } = simnet.callReadOnlyFn(
+    // Test valid opcode (OP_DUP = 118)
+    const validResult = simnet.callReadOnlyFn(
       "script-parser",
       "is-valid-opcode",
-      [0x76], // OP_DUP
-      address1
+      [Cl.uint(118)],
+      alice
     );
-    expect(validResult).toBeBool(true);
+    expect(validResult.result).toStrictEqual(Cl.bool(true));
 
     // Test invalid opcode
-    const { result: invalidResult } = simnet.callReadOnlyFn(
+    const invalidResult = simnet.callReadOnlyFn(
       "script-parser", 
       "is-valid-opcode",
-      [0xFF], // Invalid opcode
-      address1
+      [Cl.uint(255)],
+      alice
     );
-    expect(invalidResult).toBeBool(false);
+    expect(invalidResult.result).toStrictEqual(Cl.bool(false));
   });
 
   it("returns correct opcode names", () => {
-    const { result } = simnet.callReadOnlyFn(
+    // Test OP_DUP
+    const dupResult = simnet.callReadOnlyFn(
       "script-parser",
       "get-opcode-name", 
-      [0x76], // OP_DUP
-      address1
+      [Cl.uint(118)],
+      alice
     );
-    expect(result).toBeAscii("OP_DUP");
+    expect(dupResult.result).toStrictEqual(Cl.stringAscii("OP_DUP"));
 
-    const { result: unknownResult } = simnet.callReadOnlyFn(
+    // Test unknown opcode
+    const unknownResult = simnet.callReadOnlyFn(
       "script-parser",
       "get-opcode-name",
-      [0xFF], // Unknown opcode
-      address1  
+      [Cl.uint(255)],
+      alice  
     );
-    expect(unknownResult).toBeAscii("UNKNOWN");
+    expect(unknownResult.result).toStrictEqual(Cl.stringAscii("UNKNOWN"));
   });
 
   it("analyzes script complexity correctly", () => {
     // Test empty script
-    const { result: emptyResult } = simnet.callReadOnlyFn(
+    const emptyResult = simnet.callReadOnlyFn(
       "script-parser",
       "analyze-script-complexity",
-      ["0x"],
-      address1
+      [Cl.bufferFromHex("")],
+      alice
     );
-    expect(emptyResult).toBeOk({
-      length: 0,
-      "unique-opcodes": 0,
-      "complexity-score": 0
-    });
+    expect(emptyResult.result).toBeOk(Cl.tuple({
+      length: Cl.uint(0),
+      "unique-opcodes": Cl.uint(0),
+      "complexity-score": Cl.uint(0)
+    }));
 
-    // Test simple script
-    const { result: simpleResult } = simnet.callReadOnlyFn(
+    // Test simple script (4 bytes)
+    const simpleResult = simnet.callReadOnlyFn(
       "script-parser", 
       "analyze-script-complexity",
-      ["0x76a914"], // OP_DUP OP_HASH160 PUSH20
-      address1
+      [Cl.bufferFromHex("76a914")], // OP_DUP OP_HASH160 PUSH20
+      alice
     );
-    expect(simpleResult).toBeOk({
-      length: 4,
-      "unique-opcodes": 1,
-      "complexity-score": 14
-    });
+    expect(simpleResult.result).toBeOk(Cl.tuple({
+      length: Cl.uint(4),
+      "unique-opcodes": Cl.uint(1),
+      "complexity-score": Cl.uint(14)
+    }));
   });
 
   it("identifies P2PKH script type correctly", () => {
     // Standard P2PKH script pattern (25 bytes)
-    const p2pkhScript = "0x76a914" + "00".repeat(20) + "88ac";
+    // OP_DUP OP_HASH160 <20 bytes hash> OP_EQUALVERIFY OP_CHECKSIG
+    const p2pkhScript = "76a914" + "00".repeat(20) + "88ac";
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser",
       "get-script-type",
-      [p2pkhScript],
-      address1
+      [Cl.bufferFromHex(p2pkhScript)],
+      alice
     );
-    expect(result).toBeOk(1); // SCRIPT_TYPE_P2PKH
+    expect(result.result).toBeOk(Cl.uint(1)); // SCRIPT_TYPE_P2PKH
   });
 
   it("identifies P2SH script type correctly", () => {
     // Standard P2SH script pattern (23 bytes)  
-    const p2shScript = "0xa914" + "00".repeat(20) + "87";
+    // OP_HASH160 <20 bytes hash> OP_EQUAL
+    const p2shScript = "a914" + "00".repeat(20) + "87";
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser",
       "get-script-type", 
-      [p2shScript],
-      address1
+      [Cl.bufferFromHex(p2shScript)],
+      alice
     );
-    expect(result).toBeOk(2); // SCRIPT_TYPE_P2SH
+    expect(result.result).toBeOk(Cl.uint(2)); // SCRIPT_TYPE_P2SH
   });
 
   it("identifies unknown script types", () => {
-    const unknownScript = "0x12345678";
+    const unknownScript = "12345678";
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser",
       "get-script-type",
-      [unknownScript], 
-      address1
+      [Cl.bufferFromHex(unknownScript)], 
+      alice
     );
-    expect(result).toBeOk(0); // SCRIPT_TYPE_UNKNOWN
+    expect(result.result).toBeOk(Cl.uint(0)); // SCRIPT_TYPE_UNKNOWN
   });
 
   it("validates script parsing with all components", () => {
-    const testScript = "0x76a914" + "00".repeat(20) + "88ac";
+    const testScript = "76a914" + "00".repeat(20) + "88ac";
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser",
       "parse-script",
-      [testScript],
-      address1
+      [Cl.bufferFromHex(testScript)],
+      alice
     );
     
-    expect(result).toBeOk({
-      script: testScript,
-      length: 25,
-      type: 1, // P2PKH
-      complexity: {
-        length: 25,
-        "unique-opcodes": 3,
-        "complexity-score": 55
-      }
-    });
+    expect(result.result).toBeOk(Cl.tuple({
+      script: Cl.bufferFromHex(testScript),
+      length: Cl.uint(25),
+      type: Cl.uint(1), // P2PKH
+      complexity: Cl.tuple({
+        length: Cl.uint(25),
+        "unique-opcodes": Cl.uint(3),
+        "complexity-score": Cl.uint(55)
+      })
+    }));
   });
 
   it("rejects scripts that are too long", () => {
-    // Create a script longer than max length
-    const longScript = "0x" + "00".repeat(1001);
+    // Create a script longer than max length (1000 bytes)
+    const longScript = "00".repeat(1001);
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser", 
       "parse-script",
-      [longScript],
-      address1
+      [Cl.bufferFromHex(longScript)],
+      alice
     );
-    expect(result).toBeErr(1002); // ERR_SCRIPT_TOO_LONG
+    expect(result.result).toBeErr(Cl.uint(1002)); // ERR_SCRIPT_TOO_LONG
   });
 
   it("validates opcodes in a script", () => {
-    const validScript = "0x76a914"; // OP_DUP OP_HASH160 OP_PUSH_20
+    const validScript = "76a914"; // OP_DUP OP_HASH160 OP_PUSH_20
     
-    const { result } = simnet.callReadOnlyFn(
+    const result = simnet.callPublicFn(
       "script-parser",
       "validate-opcodes", 
-      [validScript],
-      address1
+      [Cl.bufferFromHex(validScript)],
+      alice
     );
-    expect(result).toBeOk(true);
+    expect(result.result).toBeOk(Cl.bool(true));
+  });
+
+  it("handles edge cases gracefully", () => {
+    // Test with single byte
+    const singleByte = simnet.callPublicFn(
+      "script-parser",
+      "parse-script",
+      [Cl.bufferFromHex("76")], // Just OP_DUP
+      alice
+    );
+    expect(singleByte.result).toBeOk(Cl.tuple({
+      script: Cl.bufferFromHex("76"),
+      length: Cl.uint(1),
+      type: Cl.uint(0), // UNKNOWN (not a standard pattern)
+      complexity: Cl.tuple({
+        length: Cl.uint(1),
+        "unique-opcodes": Cl.uint(1),
+        "complexity-score": Cl.uint(11)
+      })
+    }));
   });
 });
