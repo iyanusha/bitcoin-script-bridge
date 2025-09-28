@@ -5,10 +5,15 @@ authors = []
 telemetry = true
 cache_dir = './.cache'
 requirements = []
+[contracts.script-executor]
+path = 'contracts/script-executor.clar'
+clarity_version = 3
+epoch = 'latest'
+
 [contracts.script-parser]
 path = 'contracts/script-parser.clar'
 clarity_version = 3
-epoch = 'latest'
+epoch = '3.1'
 [repl.analysis]
 passes = ['check_checker']
 
